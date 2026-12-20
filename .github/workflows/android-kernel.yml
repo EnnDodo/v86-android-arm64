@@ -1,0 +1,97 @@
+name: android-kernel
+
+# Builds the arm64 kernel with tools/a64-site/android/linux.config in Buildroot,
+# reports which requested options the kernel dropped, and uploads the Image.
+# Manual only: Actions tab -> android-kernel -> Run workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      buildroot_ref:
+        description: "Buildroot tag or branch"
+        default: "2026.02"
+      full_image:
+        description: "Also build the full rootfs (Xorg etc., much slower)"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libncurses-dev libssl-dev libelf-dev bc bison flex \
+            cpio rsync unzip file wget git python3 perl patch gzip bzip2 xz-utils \
+            zstd cmake
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/dl
+          key: br-dl-${{ inputs.buildroot_ref }}-${{ hashFiles('tools/a64-site/android/android_defconfig') }}
+          restore-keys: br-dl-${{ inputs.buildroot_ref }}-
+
+      - name: Fetch Buildroot
+        env:
+          BR_REF: ${{ inputs.buildroot_ref }}
+        run: |
+          git clone --depth 1 --branch "$BR_REF" \
+            https://gitlab.com/buildroot.org/buildroot.git "$HOME/buildroot"
+
+      - name: Configure
+        run: |
+          HERE="$GITHUB_WORKSPACE/tools/a64-site/android"
+          OUT="$HOME/out"
+          mkdir -p "$OUT" "$HOME/dl"
+          # The repo's defconfig forces hash checks. The pinned kernel version
+          # may not have a hash in this Buildroot, so drop that check here.
+          sed "s|@HERE@|$HERE|g" "$HERE/android_defconfig" \
+            | grep -v '^BR2_DOWNLOAD_FORCE_CHECK_HASHES' > "$OUT/android_defconfig"
+          echo "BR2_DL_DIR=\"$HOME/dl\"" >> "$OUT/android_defconfig"
+          make -C "$HOME/buildroot" O="$OUT" \
+            BR2_DEFCONFIG="$OUT/android_defconfig" defconfig
+
+      - name: Build toolchain and kernel
+        run: |
+          export KBUILD_BUILD_USER=buildroot KBUILD_BUILD_HOST=buildroot
+          make -C "$HOME/out" linux
+
+      - name: Check which options the kernel kept
+        run: |
+          OUT="$HOME/out"
+          KCFG=$(ls -d "$OUT"/build/linux-*/ | grep -v headers | head -1).config
+          mkdir -p "$HOME/artifacts"
+          cp "$KCFG" "$HOME/artifacts/kernel.config"
+          for o in $(grep -o '^CONFIG_[A-Z0-9_]*' tools/a64-site/android/linux.config); do
+            grep -q "^$o=" "$KCFG" || echo "$o"
+          done > "$HOME/artifacts/dropped.txt"
+          {
+            echo "### Kernel options dropped from linux.config"
+            if [ -s "$HOME/artifacts/dropped.txt" ]; then
+              echo '```'; cat "$HOME/artifacts/dropped.txt"; echo '```'
+            else
+              echo "None: every requested option is in the final kernel config."
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          IMG="$OUT/images/Image"
+          [ -f "$IMG" ] || IMG=$(ls "$OUT"/build/linux-*/arch/arm64/boot/Image | head -1)
+          cp "$IMG" "$HOME/artifacts/Image"
+          ls -l "$HOME/artifacts"
+
+      - name: Build full image
+        if: ${{ inputs.full_image }}
+        run: |
+          export KBUILD_BUILD_USER=buildroot KBUILD_BUILD_HOST=buildroot
+          make -C "$HOME/out" || make -C "$HOME/out"
+          cp "$HOME/out/images/rootfs.ext4" "$HOME/artifacts/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-kernel
+          path: ~/artifacts/
