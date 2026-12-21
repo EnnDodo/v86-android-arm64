@@ -1,4 +1,4 @@
-# v86-android
+# v86-android-arm64
 
 An experiment: run Android (AArch64) in the browser, on top of the ARM64 port of [v86](https://github.com/copy/v86).
 
