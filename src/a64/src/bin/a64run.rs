@@ -49,7 +49,7 @@ fn parse_args() -> Args {
         kernel: String::new(),
         bios: false,
         dtb: String::new(),
-        mem_mb: 128,
+        mem_mb: 1024,
         steps: u64::MAX,
         lockstep: None,
         disk: None,

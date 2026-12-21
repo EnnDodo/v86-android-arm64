@@ -95,7 +95,7 @@ fn id_value(e: u32) -> Option<u64> {
         x if x == enc(3, 0, 0, 3, 1) => 0x1211_1111,
         x if x == enc(3, 0, 0, 3, 2) => 0x0000_0043,
         // EL0/EL1 AArch64+AArch32, EL2/EL3 absent, FP and AdvSIMD present.
-        ID_AA64PFR0_EL1 => 0x0000_0022,
+        ID_AA64PFR0_EL1 => 0x0000_0011,
         ID_AA64DFR0_EL1 => 0x1030_5106,
         ID_AA64ISAR0_EL1 => 0x0001_1120,
         ID_AA64MMFR0_EL1 => 0x0000_1122,
