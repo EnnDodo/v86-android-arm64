@@ -42,6 +42,16 @@ SIMD = [
     (0x5F000000, 0x1F000000, "scalar FP fused multiply-add"),
 ]
 
+# EL0 reads of ID registers (MRS x?, MIDR_EL1 etc.). glibc does this in every
+# process at startup; the guest kernel emulates it, so it is noise, not a gap.
+BENIGN = [(0xFFFFFFE0, 0xD5380000, "MRS xN, MIDR_EL1 (glibc startup, kernel emulates it)")]
+
+def benign(w):
+    for m, v, n in BENIGN:
+        if w & m == v:
+            return n
+    return None
+
 def group(w):
     op0 = (w >> 25) & 0xF
     if op0 in (0x7, 0xF):
@@ -82,6 +92,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--log", help="saved stderr log to tally ('-' for stdin)")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--all", action="store_true",
+                    help="include benign events (EL0 ID-register reads) in the tables")
     a = ap.parse_args(argv)
 
     if a.log:
@@ -101,8 +113,14 @@ def main():
         first.setdefault(w, (m.group(2), m.group(3)))
     sysregs = collections.Counter(m.group(1) for m in SYS.finditer(text))
 
+    ignored = collections.Counter()
+    if not a.all:
+        for w in [w for w in counts if benign(w)]:
+            ignored[benign(w)] += counts.pop(w)
     total = sum(counts.values())
     print(f"{total} undefined-instruction events, {len(counts)} distinct encodings")
+    for n, c in ignored.items():
+        print(f"(ignored {c} benign events: {n}; use --all to include)")
     dis = disasm(list(counts)) if counts else {}
     bygroup = collections.Counter()
     for w, n in counts.items():
